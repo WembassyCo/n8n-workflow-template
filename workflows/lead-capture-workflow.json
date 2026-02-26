@@ -1,0 +1,279 @@
+{
+  "name": "Lead Capture: Typeform → Notion → Mailchimp → Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "formId": "your-typeform-id"
+      },
+      "id": "typeform-trigger",
+      "name": "Typeform Trigger",
+      "type": "n8n-nodes-base.typeformTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "typeform-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and format lead data from Typeform\nconst formResponse = items[0].json.form_response;\nconst answers = formResponse.answers;\n\n// Map Typeform answers to lead object\nconst lead = {\n  id: formResponse.token,\n  submittedAt: formResponse.submitted_at,\n  name: answers.find(a => a.field.ref === 'name')?.text || 'Unknown',\n  email: answers.find(a => a.field.ref === 'email')?.email || '',\n  company: answers.find(a => a.field.ref === 'company')?.text || '',\n  phone: answers.find(a => a.field.ref === 'phone')?.phone_number || '',\n  message: answers.find(a => a.field.ref === 'message')?.text || '',\n  source: 'Typeform Website Lead',\n  status: 'New Lead',\n  createdAt: new Date().toISOString()\n};\n\nreturn [{ json: lead }];"
+      },
+      "id": "transform-data",
+      "name": "Transform Lead Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "databaseId": "={{ $env.NOTION_DATABASE_ID }}",
+        "properties": {
+          "Name": {
+            "title": [
+              {
+                "text": {
+                  "content": "={{ $json.name }}"
+                }
+              }
+            ]
+          },
+          "Email": {
+            "email": "={{ $json.email }}"
+          },
+          "Company": {
+            "rich_text": [
+              {
+                "text": {
+                  "content": "={{ $json.company }}"
+                }
+              }
+            ]
+          },
+          "Phone": {
+            "phone_number": "={{ $json.phone }}"
+          },
+          "Message": {
+            "rich_text": [
+              {
+                "text": {
+                  "content": "={{ $json.message }}"
+                }
+              }
+            ]
+          },
+          "Status": {
+            "select": {
+              "name": "={{ $json.status }}"
+            }
+          },
+          "Source": {
+            "select": {
+              "name": "={{ $json.source }}"
+            }
+          }
+        }
+      },
+      "id": "notion-create",
+      "name": "Create Notion Entry",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "credentials": {
+        "notionApi": {
+          "id": "notion-api",
+          "name": "Notion API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "list": "={{ $env.MAILCHIMP_LIST_ID }}",
+        "email": "={{ $json.email }}",
+        "status": "subscribed",
+        "options": {
+          "firstName": "={{ $json.name.split(' ')[0] }}",
+          "lastName": "={{ $json.name.split(' ').slice(1).join(' ') }}",
+          "tags": ["website-lead", "typeform"]
+        }
+      },
+      "id": "mailchimp-add",
+      "name": "Add to Mailchimp",
+      "type": "n8n-nodes-base.mailchimp",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "mailchimpApi": {
+          "id": "mailchimp-api",
+          "name": "Mailchimp API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_CHANNEL }}",
+        "text": "🎯 New Lead Captured!",
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "🎯 New Lead Captured!",
+              "emoji": true
+            }
+          },
+          {
+            "type": "section",
+            "fields": [
+              {
+                "type": "mrkdwn",
+                "text": "*Name:*\n{{ $json.name }}"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*Email:*\n{{ $json.email }}"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*Company:*\n{{ $json.company || 'Not provided' }}"
+              },
+              {
+                "type": "mrkdwn",
+                "text": "*Phone:*\n{{ $json.phone || 'Not provided' }}"
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "*Message:*\n{{ $json.message || 'No message provided' }}"
+            }
+          },
+          {
+            "type": "context",
+            "elements": [
+              {
+                "type": "mrkdwn",
+                "text": "Source: {{ $json.source }} | Received: {{ $json.createdAt }}"
+              }
+            ]
+          }
+        ]
+      },
+      "id": "slack-notify",
+      "name": "Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [1050, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-api",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_CHANNEL }}",
+        "text": "⚠️ Workflow Error - Lead Capture Failed",
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "⚠️ Workflow Error",
+              "emoji": true
+            }
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "A lead was captured but failed during processing."
+            }
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "*Error Details:*\n```\n{{ $json.error }}\n```"
+            }
+          }
+        ]
+      },
+      "id": "error-notification",
+      "name": "Error Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [650, 500]
+    }
+  ],
+  "connections": {
+    "Typeform Trigger": {
+      "main": [
+        [
+          {
+            "node": "Transform Lead Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transform Lead Data": {
+      "main": [
+        [
+          {
+            "node": "Create Notion Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Notion Entry": {
+      "main": [
+        [
+          {
+            "node": "Add to Mailchimp",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Error Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to Mailchimp": {
+      "main": [
+        [
+          {
+            "node": "Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "Error Handler"
+  },
+  "tags": [
+    "lead-capture",
+    "typeform",
+    "notion",
+    "mailchimp",
+    "slack"
+  ]
+}
